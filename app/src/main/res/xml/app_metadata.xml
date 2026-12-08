@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AppFunctionAppMetadata xmlns:app="http://schemas.android.com/apk/res-auto"
+    app:displayDescription="@string/app_function_display_description"
+    app:instructions="DeviceDeck manages local network devices and sends Wake-on-LAN magic packets to wake them up. Call listDevices first when the user asks to wake a saved device by name, then invoke wakeDevice with the matched device ID or name. Use sendWakeOnLanPacket when the user provides a raw MAC address directly, or addWakeOnLanDevice to register a new device." />

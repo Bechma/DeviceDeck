@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DeviceDeck</string>
+    <string name="widget_label">Wake Button (1×1)</string>
+    <string name="widget_description">One-tap 1×1 button to send a Wake-on-LAN request to a configured device.</string>
+    <string name="widget_config_label">Configure Wake Button</string>
+    <string name="app_function_display_description">Send Wake-on-LAN requests and manage local network devices.</string>
+</resources>
