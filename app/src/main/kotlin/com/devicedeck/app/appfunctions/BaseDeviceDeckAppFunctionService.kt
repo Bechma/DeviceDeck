@@ -4,8 +4,10 @@ import androidx.appfunctions.AppFunctionAppUnknownException
 import androidx.appfunctions.AppFunctionDeclaration
 import androidx.appfunctions.AppFunctionElementNotFoundException
 import androidx.appfunctions.AppFunctionInvalidArgumentException
+import androidx.appfunctions.AppFunctionPermissionRequiredException
 import androidx.appfunctions.AppFunctionService
 import androidx.appfunctions.AppFunctionServiceEntryPoint
+import com.devicedeck.app.LocalNetworkPermission
 import com.devicedeck.app.appContainer
 import com.devicedeck.app.domain.Device
 import com.devicedeck.app.domain.MacAddress
@@ -58,6 +60,10 @@ abstract class BaseDeviceDeckAppFunctionService : AppFunctionService() {
                 "Device '${device.name}' does not have a Wake-on-LAN request configured.",
             )
 
+        if (!LocalNetworkPermission.isGranted(applicationContext)) {
+            throw AppFunctionPermissionRequiredException(LocalNetworkPermission.MISSING_MESSAGE)
+        }
+
         return when (val result = repository.sendRequest(device.id, wolRequest.id)) {
             is RequestExecutionResult.Success -> WakeDeviceResult(
                 deviceName = device.name,
@@ -96,6 +102,11 @@ abstract class BaseDeviceDeckAppFunctionService : AppFunctionService() {
         val resolvedBroadcast = broadcastAddress?.trim()
             ?.ifEmpty { null }
             ?: WakeOnLanRequest.DEFAULT_BROADCAST_ADDRESS
+
+        if (!LocalNetworkPermission.isGranted(applicationContext)) {
+            throw AppFunctionPermissionRequiredException(LocalNetworkPermission.MISSING_MESSAGE)
+        }
+
         val repository = applicationContext.appContainer.deviceRepository
 
         return when (

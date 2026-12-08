@@ -1,5 +1,7 @@
 package com.devicedeck.app.domain
 
+import java.net.Inet4Address
+import java.net.InetAddress
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -66,5 +68,68 @@ class WakeOnLanHandlerTest {
             port = 70_000,
         )
         assertTrue(result is RequestExecutionResult.Failure)
+    }
+
+    @Test
+    fun derivesBroadcastFromIpv4AndPrefixLength() {
+        val subnet = LocalIpv4Subnet.fromAddressAndPrefix(
+            address = InetAddress.getByName("192.0.2.10") as Inet4Address,
+            prefixLength = 24,
+        )
+        assertEquals("192.0.2.255", subnet?.broadcast?.hostAddress)
+    }
+
+    @Test
+    fun expandsSameSubnetUnicastTargetToSubnetBroadcast() {
+        val lanSubnet = LocalIpv4Subnet(
+            address = InetAddress.getByName("192.0.2.10") as Inet4Address,
+            prefixLength = 24,
+            broadcast = InetAddress.getByName("192.0.2.255") as Inet4Address,
+        )
+
+        val destinations = DefaultUdpPacketSender.resolveWakeDestinations(
+            target = InetAddress.getByName("192.0.2.20"),
+            localSubnets = listOf(lanSubnet),
+        ).map { it.hostAddress }
+
+        assertEquals(
+            listOf("192.0.2.255", "255.255.255.255", "192.0.2.20"),
+            destinations,
+        )
+    }
+
+    @Test
+    fun expandsLimitedBroadcastToIncludeLocalSubnetBroadcast() {
+        val lanSubnet = LocalIpv4Subnet(
+            address = InetAddress.getByName("192.0.2.10") as Inet4Address,
+            prefixLength = 24,
+            broadcast = InetAddress.getByName("192.0.2.255") as Inet4Address,
+        )
+
+        val destinations = DefaultUdpPacketSender.resolveWakeDestinations(
+            target = InetAddress.getByName("255.255.255.255"),
+            localSubnets = listOf(lanSubnet),
+        ).map { it.hostAddress }
+
+        assertEquals(
+            listOf("192.0.2.255", "255.255.255.255"),
+            destinations,
+        )
+    }
+
+    @Test
+    fun preservesRemoteOrOtherSubnetTargetWithoutLocalBroadcast() {
+        val lanSubnet = LocalIpv4Subnet(
+            address = InetAddress.getByName("192.0.2.10") as Inet4Address,
+            prefixLength = 24,
+            broadcast = InetAddress.getByName("192.0.2.255") as Inet4Address,
+        )
+
+        val destinations = DefaultUdpPacketSender.resolveWakeDestinations(
+            target = InetAddress.getByName("198.51.100.20"),
+            localSubnets = listOf(lanSubnet),
+        ).map { it.hostAddress }
+
+        assertEquals(listOf("198.51.100.20"), destinations)
     }
 }

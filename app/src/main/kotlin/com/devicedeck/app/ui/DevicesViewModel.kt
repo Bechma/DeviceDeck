@@ -106,6 +106,7 @@ class DevicesViewModel(
     }
 
     fun sendRequest(device: Device, requestId: String) {
+        if (requestId in sendingRequestIds.value) return
         viewModelScope.launch {
             sendingRequestIds.value = sendingRequestIds.value + requestId
             try {

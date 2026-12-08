@@ -1,5 +1,11 @@
 package com.devicedeck.app.ui
 
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,8 +29,10 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,7 +69,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.collectLatest
+import com.devicedeck.app.LocalNetworkPermission
 import com.devicedeck.app.domain.Device
 import com.devicedeck.app.domain.MacAddress
 import com.devicedeck.app.domain.WakeOnLanRequest
@@ -80,9 +92,47 @@ fun DevicesScreen(
     var editingDevice by remember { mutableStateOf<Device?>(null) }
     var showEditorSheet by remember { mutableStateOf(false) }
     var showAgentInfoSheet by remember { mutableStateOf(false) }
+    var hasLocalNetworkPermission by remember {
+        mutableStateOf(LocalNetworkPermission.isGranted(context))
+    }
+    var pendingWakeAction by remember { mutableStateOf<Pair<Device, String>?>(null) }
+
+    val localNetworkPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasLocalNetworkPermission = granted || LocalNetworkPermission.isGranted(context)
+        val pending = pendingWakeAction
+        pendingWakeAction = null
+        if (hasLocalNetworkPermission && pending != null) {
+            viewModel.sendRequest(pending.first, pending.second)
+        } else if (!hasLocalNetworkPermission) {
+            viewModel.notifyMessage(
+                "Local Network permission is required on Android 17+ to send Wake-on-LAN packets.",
+            )
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasLocalNetworkPermission = LocalNetworkPermission.isGranted(context)
+    }
+
+    val openAppSettings: () -> Unit = {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null),
+        )
+        context.startActivity(intent)
+    }
+
+    val requestLocalNetworkPermission: () -> Unit = {
+        if (LocalNetworkPermission.isRequired()) {
+            localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        }
+    }
 
     LaunchedEffect(viewModel) {
-        viewModel.events.collect { message ->
+        viewModel.events.collectLatest { message ->
+            snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
         }
     }
@@ -118,16 +168,30 @@ fun DevicesScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         if (uiState.devices.isEmpty()) {
-            EmptyDevicesState(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .padding(horizontal = 24.dp),
-                onAddClick = {
-                    editingDevice = null
-                    showEditorSheet = true
-                },
-            )
+                    .padding(horizontal = 16.dp),
+            ) {
+                if (!hasLocalNetworkPermission) {
+                    LocalNetworkPermissionCard(
+                        onGrantClick = requestLocalNetworkPermission,
+                        onOpenSettingsClick = openAppSettings,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                EmptyDevicesState(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    onAddClick = {
+                        editingDevice = null
+                        showEditorSheet = true
+                    },
+                )
+            }
         } else {
             LazyColumn(
                 modifier = Modifier
@@ -141,12 +205,25 @@ fun DevicesScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (!hasLocalNetworkPermission) {
+                    item(key = "local_network_permission_banner") {
+                        LocalNetworkPermissionCard(
+                            onGrantClick = requestLocalNetworkPermission,
+                            onOpenSettingsClick = openAppSettings,
+                        )
+                    }
+                }
                 items(items = uiState.devices, key = { it.id }) { device ->
                     DeviceCard(
                         device = device,
                         sendingRequestIds = uiState.sendingRequestIds,
                         onSendRequest = { requestId ->
-                            viewModel.sendRequest(device, requestId)
+                            if (LocalNetworkPermission.isGranted(context)) {
+                                viewModel.sendRequest(device, requestId)
+                            } else {
+                                pendingWakeAction = device to requestId
+                                requestLocalNetworkPermission()
+                            }
                         },
                         onPinWidget = { requestId ->
                             val pinned = WidgetPinHelper.requestPinWakeWidget(
@@ -193,6 +270,59 @@ fun DevicesScreen(
         AgentCapabilitiesSheet(
             onDismiss = { showAgentInfoSheet = false },
         )
+    }
+}
+
+@Composable
+private fun LocalNetworkPermissionCard(
+    onGrantClick: () -> Unit,
+    onOpenSettingsClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ElevatedCard(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Wifi,
+                    contentDescription = null,
+                )
+                Text(
+                    text = "Local Network permission required",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
+            Text(
+                text = "Android 17+ requires Local Network access to send Wake-on-LAN packets from the app, widgets, and AI agents.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onOpenSettingsClick) {
+                    Text("Settings")
+                }
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = onGrantClick) {
+                    Text("Grant access")
+                }
+            }
+        }
     }
 }
 
