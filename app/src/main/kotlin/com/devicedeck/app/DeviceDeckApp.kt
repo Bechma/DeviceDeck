@@ -34,8 +34,10 @@ class AppContainer(context: Context) {
             localSubnetsProvider = {
                 discoverAndroidLanSubnets(appContext)
             },
-            logger = { message ->
-                Log.i("DeviceDeckWoL", message)
+            logger = if (BuildConfig.DEBUG) {
+                { message -> Log.i("DeviceDeckWoL", message) }
+            } else {
+                null
             },
         ),
     )

@@ -1,7 +1,12 @@
 .gradle/
+.kotlin/
 build/
 app/build/
+dist/
 local.properties
 .idea/
 *.iml
 .DS_Store
+*.jks
+*.keystore
+*.p12
