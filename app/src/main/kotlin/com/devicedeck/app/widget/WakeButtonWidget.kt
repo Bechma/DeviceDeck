@@ -3,9 +3,11 @@ package com.devicedeck.app.widget
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -16,13 +18,12 @@ import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.action.ActionParameters
-import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.action.ActionCallback
-import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.action.actionStartService
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
@@ -113,15 +114,16 @@ private fun WakeButtonContent(
     }
 
     val clickAction = if (isConfigured) {
-        val params = if (requestId != null) {
-            actionParametersOf(
-                PARAM_DEVICE_ID to deviceId,
-                PARAM_REQUEST_ID to requestId,
-            )
-        } else {
-            actionParametersOf(PARAM_DEVICE_ID to deviceId)
-        }
-        actionRunCallback<SendWakeOnLanAction>(params)
+        val wakeIntent = WakeWidgetService.createWakeIntent(
+            context = context,
+            appWidgetId = appWidgetId,
+            deviceId = deviceId,
+            requestId = requestId,
+        )
+        actionStartService(
+            intent = wakeIntent,
+            isForegroundService = true,
+        )
     } else {
         val configIntent = Intent(context, WidgetConfigActivity::class.java).apply {
             action = AppWidgetManager.ACTION_APPWIDGET_CONFIGURE
@@ -179,14 +181,35 @@ class SendWakeOnLanAction : ActionCallback {
     ) {
         val deviceId = parameters[PARAM_DEVICE_ID] ?: return
         val requestId = parameters[PARAM_REQUEST_ID]
-        val repository = context.appContainer.deviceRepository
+        val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(glanceId)
 
+        val startedForegroundService = runCatching {
+            val wakeIntent = WakeWidgetService.createWakeIntent(
+                context = context,
+                appWidgetId = appWidgetId,
+                deviceId = deviceId,
+                requestId = requestId,
+            )
+            ContextCompat.startForegroundService(context, wakeIntent)
+        }.onFailure { error ->
+            Log.w("DeviceDeckWoL", "Fallback FGS start from legacy widget action failed", error)
+        }.isSuccess
+
+        if (startedForegroundService) {
+            WakeButtonWidget().update(context, glanceId)
+            return
+        }
+
+        val repository = context.appContainer.deviceRepository
         val device = repository.findDeviceById(deviceId)
         val result = repository.sendRequest(deviceId = deviceId, requestId = requestId)
 
         val (status, isError) = when (result) {
             is RequestExecutionResult.Success -> "Sent!" to false
-            is RequestExecutionResult.Failure -> "Failed" to true
+            is RequestExecutionResult.Failure -> {
+                Log.w("DeviceDeckWoL", "Legacy widget wake failed: ${result.message}", result.cause)
+                "Failed" to true
+            }
         }
 
         updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
