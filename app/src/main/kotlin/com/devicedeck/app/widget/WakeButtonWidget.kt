@@ -17,10 +17,12 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.action.actionStartService
@@ -62,6 +64,7 @@ private val PARAM_REQUEST_ID = ActionParameters.Key<String>("request_id")
 class WakeButtonWidget : GlanceAppWidget() {
 
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
@@ -139,36 +142,48 @@ private fun WakeButtonContent(
         else -> "Setup"
     }
 
+    val widgetSize = LocalSize.current
+    val diameter = if (widgetSize.width > 0.dp && widgetSize.height > 0.dp) {
+        minOf(widgetSize.width, widgetSize.height).coerceAtLeast(48.dp)
+    } else {
+        64.dp
+    }
+
     Box(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .cornerRadius(22.dp)
-            .background(containerColor)
-            .clickable(clickAction)
-            .padding(6.dp),
+        modifier = GlanceModifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            modifier = GlanceModifier
+                .size(diameter)
+                .cornerRadius(diameter / 2)
+                .background(containerColor)
+                .clickable(clickAction)
+                .padding(6.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Image(
-                provider = ImageProvider(R.drawable.ic_power),
-                contentDescription = if (isConfigured) "Wake $label" else "Configure Wake button",
-                colorFilter = ColorFilter.tint(contentColor),
-                modifier = GlanceModifier.size(26.dp),
-            )
-            Spacer(GlanceModifier.height(2.dp))
-            Text(
-                text = label,
-                maxLines = 1,
-                style = TextStyle(
-                    color = contentColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    textAlign = TextAlign.Center,
-                ),
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    provider = ImageProvider(R.drawable.ic_power),
+                    contentDescription = if (isConfigured) "Wake $label" else "Configure Wake button",
+                    colorFilter = ColorFilter.tint(contentColor),
+                    modifier = GlanceModifier.size(24.dp),
+                )
+                Spacer(GlanceModifier.height(1.dp))
+                Text(
+                    text = label,
+                    maxLines = 1,
+                    style = TextStyle(
+                        color = contentColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                    ),
+                )
+            }
         }
     }
 }

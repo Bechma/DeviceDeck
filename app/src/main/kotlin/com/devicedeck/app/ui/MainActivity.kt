@@ -10,7 +10,7 @@ import com.devicedeck.app.ui.theme.DeviceDeckTheme
 
 class MainActivity : ComponentActivity() {
     private val viewModel: DevicesViewModel by viewModels {
-        DevicesViewModel.Factory(appContainer.deviceRepository)
+        DevicesViewModel.factory(appContainer.deviceRepository)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

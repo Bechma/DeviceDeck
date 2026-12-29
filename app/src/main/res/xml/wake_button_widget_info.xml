@@ -4,6 +4,7 @@
     android:description="@string/widget_description"
     android:minHeight="40dp"
     android:minWidth="40dp"
+    android:previewLayout="@layout/wake_button_widget_preview"
     android:resizeMode="none"
     android:targetCellHeight="1"
     android:targetCellWidth="1"

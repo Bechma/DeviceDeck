@@ -1,6 +1,8 @@
 package com.devicedeck.app
 
 import android.Manifest
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -15,6 +17,9 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import com.devicedeck.app.ui.MainActivity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -66,6 +71,7 @@ class DeviceDeckEndToEndUiTest {
     fun emptyStateAndAgentCapabilitiesSheet() {
         composeRule.onNodeWithText("DeviceDeck").assertIsDisplayed()
         composeRule.onNodeWithText("No devices yet").assertIsDisplayed()
+        composeRule.onNodeWithText("Add a device with Wake-on-LAN support.").assertIsDisplayed()
         composeRule.onNodeWithText("Add first device").assertIsDisplayed()
 
         composeRule.onNodeWithContentDescription("AI Agent / AppFunctions info").performClick()
@@ -193,6 +199,242 @@ class DeviceDeckEndToEndUiTest {
                 composeRule.onAllNodes(hasText("No devices yet")).fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithText("No devices yet").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun addDeviceDraftSurvivesOrientationChangeAndActivityRecreation() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val uiDevice = UiDevice.getInstance(instrumentation)
+
+        try {
+            composeRule.onNodeWithText("Add device", useUnmergedTree = true).performClick()
+            composeRule.onNodeWithText("Add Wake-on-LAN Device").assertIsDisplayed()
+
+            composeRule.onNode(hasText("Device name") and hasSetTextAction())
+                .performTextInput("Gaming Rig")
+            composeRule.onNode(hasText("MAC address") and hasSetTextAction())
+                .performTextInput("aa:bb:cc:dd:ee:99")
+
+            val hostField = composeRule.onNode(
+                hasText("Broadcast address or host") and hasSetTextAction(),
+            )
+            hostField.performScrollTo()
+            hostField.performTextClearance()
+            hostField.performTextInput("192.0.2.255")
+
+            composeRule.onNode(hasText("7") and !hasSetTextAction())
+                .performScrollTo()
+                .performClick()
+
+            val labelField = composeRule.onNode(hasText("Action label") and hasSetTextAction())
+            labelField.performScrollTo()
+            labelField.performTextClearance()
+            labelField.performTextInput("Wake Rig")
+
+            // Rotate to landscape and verify the editor sheet stays open with all typed values.
+            uiDevice.setOrientationLeft()
+            uiDevice.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodes(hasText("Add Wake-on-LAN Device")).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNode(hasText("Gaming Rig") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+            composeRule.onNode(hasText("aa:bb:cc:dd:ee:99") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+            composeRule.onNode(hasText("192.0.2.255") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+            composeRule.onNode(hasText("7") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+            composeRule.onNode(hasText("Wake Rig") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+
+            // Rotate back to portrait and also force Activity recreation.
+            uiDevice.setOrientationNatural()
+            uiDevice.waitForIdle()
+            composeRule.activityRule.scenario.recreate()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodes(hasText("Add Wake-on-LAN Device")).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNode(hasText("Gaming Rig") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+            composeRule.onNode(hasText("aa:bb:cc:dd:ee:99") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+            composeRule.onNode(hasText("192.0.2.255") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+            composeRule.onNode(hasText("7") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+            composeRule.onNode(hasText("Wake Rig") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+
+            // Save after rotation + recreation and verify persisted device card.
+            composeRule.onNodeWithText("Save").performScrollTo().assertIsEnabled().performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodes(hasText("Gaming Rig")).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Gaming Rig").assertIsDisplayed()
+            composeRule.onNodeWithText("AA:BB:CC:DD:EE:99").assertIsDisplayed()
+            composeRule.onNodeWithText("192.0.2.255:7").assertIsDisplayed()
+            composeRule.onNodeWithText("Wake Rig").assertIsDisplayed()
+        } finally {
+            uiDevice.setOrientationNatural()
+            uiDevice.unfreezeRotation()
+            uiDevice.waitForIdle()
+        }
+    }
+
+    @Test
+    fun addDeviceDraftSurvivesSwitchingToAnotherAppAndReturning() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val uiDevice = UiDevice.getInstance(instrumentation)
+
+        composeRule.onNodeWithText("Add device", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithText("Add Wake-on-LAN Device").assertIsDisplayed()
+
+        composeRule.onNode(hasText("Device name") and hasSetTextAction())
+            .performTextInput("Router Copy Test")
+        composeRule.onNode(hasText("MAC address") and hasSetTextAction())
+            .performTextInput("11:22:33")
+
+        val hostField = composeRule.onNode(
+            hasText("Broadcast address or host") and hasSetTextAction(),
+        )
+        hostField.performScrollTo()
+        hostField.performTextClearance()
+        hostField.performTextInput("192.0.2.50")
+
+        // Switch away to Android Settings (simulating looking up / copying a MAC address).
+        val settingsIntent = Intent(Settings.ACTION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(settingsIntent)
+        assertTrue(
+            "Expected Android Settings to open",
+            uiDevice.wait(Until.hasObject(By.pkg("com.android.settings").depth(0)), 5_000L),
+        )
+        uiDevice.waitForIdle()
+
+        // Return to DeviceDeck via launcher intent (same as switching back to the app).
+        val returnIntent = requireNotNull(
+            context.packageManager.getLaunchIntentForPackage(context.packageName),
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(returnIntent)
+        assertTrue(
+            "Expected DeviceDeck to return to foreground",
+            uiDevice.wait(Until.hasObject(By.pkg(context.packageName).depth(0)), 5_000L),
+        )
+
+        // Editor must still be open with every partially typed value intact.
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasText("Add Wake-on-LAN Device")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNode(hasText("Router Copy Test") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasText("11:22:33") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasText("192.0.2.50") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+
+        // Finish entering the MAC address and save.
+        val macField = composeRule.onNode(hasText("MAC address") and hasSetTextAction())
+        macField.performScrollTo()
+        macField.performTextClearance()
+        macField.performTextInput("11:22:33:44:55:66")
+
+        composeRule.onNodeWithText("Save").performScrollTo().assertIsEnabled().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasText("Router Copy Test")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Router Copy Test").assertIsDisplayed()
+        composeRule.onNodeWithText("11:22:33:44:55:66").assertIsDisplayed()
+        composeRule.onNodeWithText("192.0.2.50:9").assertIsDisplayed()
+    }
+
+    @Test
+    fun editDeviceDraftSurvivesOrientationChangeAndAppSwitch() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val uiDevice = UiDevice.getInstance(instrumentation)
+
+        runBlocking {
+            context.appContainer.deviceRepository.addWakeOnLanDevice(
+                name = "Original NAS",
+                macAddress = "00:11:22:33:44:55",
+                broadcastAddress = "192.0.2.255",
+                port = 9,
+                requestLabel = "Wake on LAN",
+            )
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasText("Original NAS")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        try {
+            composeRule.onNodeWithContentDescription("Edit Original NAS").performClick()
+            composeRule.onNodeWithText("Edit Device").assertIsDisplayed()
+
+            val nameField = composeRule.onNode(hasText("Device name") and hasSetTextAction())
+            nameField.performTextClearance()
+            nameField.performTextInput("Updated NAS")
+
+            val macField = composeRule.onNode(hasText("MAC address") and hasSetTextAction())
+            macField.performTextClearance()
+            macField.performTextInput("aa:bb:cc")
+
+            composeRule.onNode(hasText("7") and !hasSetTextAction())
+                .performScrollTo()
+                .performClick()
+
+            // Switch to Android Settings and back to DeviceDeck.
+            val settingsIntent = Intent(Settings.ACTION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(settingsIntent)
+            assertTrue(
+                "Expected Android Settings to open",
+                uiDevice.wait(Until.hasObject(By.pkg("com.android.settings").depth(0)), 5_000L),
+            )
+            uiDevice.waitForIdle()
+
+            val returnIntent = requireNotNull(
+                context.packageManager.getLaunchIntentForPackage(context.packageName),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(returnIntent)
+            assertTrue(
+                "Expected DeviceDeck to return to foreground",
+                uiDevice.wait(Until.hasObject(By.pkg(context.packageName).depth(0)), 5_000L),
+            )
+
+            // Rotate landscape -> portrait and force Activity recreation.
+            uiDevice.setOrientationLeft()
+            uiDevice.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodes(hasText("Edit Device")).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNode(hasText("Updated NAS") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+            composeRule.onNode(hasText("aa:bb:cc") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+
+            uiDevice.setOrientationNatural()
+            uiDevice.waitForIdle()
+            composeRule.activityRule.scenario.recreate()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodes(hasText("Edit Device")).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNode(hasText("Updated NAS") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+            composeRule.onNode(hasText("aa:bb:cc") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+            composeRule.onNode(hasText("7") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
+
+            // Complete the edited MAC and save; confirm the existing device was updated in place.
+            val restoredMacField = composeRule.onNode(hasText("MAC address") and hasSetTextAction())
+            restoredMacField.performScrollTo()
+            restoredMacField.performTextClearance()
+            restoredMacField.performTextInput("aa:bb:cc:dd:ee:77")
+
+            composeRule.onNodeWithText("Update").performScrollTo().assertIsEnabled().performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodes(hasText("Updated NAS")).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Updated NAS").assertIsDisplayed()
+            composeRule.onNodeWithText("AA:BB:CC:DD:EE:77").assertIsDisplayed()
+            composeRule.onNodeWithText("192.0.2.255:7").assertIsDisplayed()
+            assertEquals(1, runBlocking { context.appContainer.deviceRepository.getDevices().size })
+        } finally {
+            uiDevice.setOrientationNatural()
+            uiDevice.unfreezeRotation()
+            uiDevice.waitForIdle()
         }
     }
 }

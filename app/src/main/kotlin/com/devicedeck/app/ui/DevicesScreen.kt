@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,6 +63,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +72,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -87,26 +90,31 @@ fun DevicesScreen(
     viewModel: DevicesViewModel,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val editorDraft by viewModel.editorDraft.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val context = LocalContext.current
 
-    var editingDevice by remember { mutableStateOf<Device?>(null) }
-    var showEditorSheet by remember { mutableStateOf(false) }
-    var showAgentInfoSheet by remember { mutableStateOf(false) }
+    var showAgentInfoSheet by rememberSaveable { mutableStateOf(false) }
     var hasLocalNetworkPermission by remember {
         mutableStateOf(LocalNetworkPermission.isGranted(context))
     }
-    var pendingWakeAction by remember { mutableStateOf<Pair<Device, String>?>(null) }
+    var pendingWakeDeviceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingWakeRequestId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val localNetworkPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasLocalNetworkPermission = granted || LocalNetworkPermission.isGranted(context)
-        val pending = pendingWakeAction
-        pendingWakeAction = null
-        if (hasLocalNetworkPermission && pending != null) {
-            viewModel.sendRequest(pending.first, pending.second)
+        val deviceId = pendingWakeDeviceId
+        val requestId = pendingWakeRequestId
+        pendingWakeDeviceId = null
+        pendingWakeRequestId = null
+        if (hasLocalNetworkPermission && deviceId != null && requestId != null) {
+            val device = uiState.devices.firstOrNull { it.id == deviceId }
+            if (device != null) {
+                viewModel.sendRequest(device, requestId)
+            }
         } else if (!hasLocalNetworkPermission) {
             viewModel.notifyMessage(
                 "Local Network permission is required on Android 17+ to send Wake-on-LAN packets.",
@@ -159,10 +167,7 @@ fun DevicesScreen(
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = {
-                    editingDevice = null
-                    showEditorSheet = true
-                },
+                onClick = { viewModel.openAddDeviceEditor() },
                 icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
                 text = { Text("Add device") },
             )
@@ -188,10 +193,7 @@ fun DevicesScreen(
                         .weight(1f)
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp),
-                    onAddClick = {
-                        editingDevice = null
-                        showEditorSheet = true
-                    },
+                    onAddClick = { viewModel.openAddDeviceEditor() },
                 )
             }
         } else {
@@ -223,7 +225,8 @@ fun DevicesScreen(
                             if (LocalNetworkPermission.isGranted(context)) {
                                 viewModel.sendRequest(device, requestId)
                             } else {
-                                pendingWakeAction = device to requestId
+                                pendingWakeDeviceId = device.id
+                                pendingWakeRequestId = requestId
                                 requestLocalNetworkPermission()
                             }
                         },
@@ -239,10 +242,7 @@ fun DevicesScreen(
                                 )
                             }
                         },
-                        onEdit = {
-                            editingDevice = device
-                            showEditorSheet = true
-                        },
+                        onEdit = { viewModel.openEditDeviceEditor(device) },
                         onDelete = { viewModel.deleteDevice(device) },
                     )
                 }
@@ -250,21 +250,13 @@ fun DevicesScreen(
         }
     }
 
-    if (showEditorSheet) {
+    val activeDraft = editorDraft
+    if (activeDraft != null) {
         DeviceEditorSheet(
-            initialDevice = editingDevice,
-            onDismiss = { showEditorSheet = false },
-            onSave = { name, mac, broadcast, port, label ->
-                viewModel.saveDevice(
-                    existingDevice = editingDevice,
-                    name = name,
-                    macAddress = mac,
-                    broadcastAddress = broadcast,
-                    port = port,
-                    requestLabel = label,
-                )
-                showEditorSheet = false
-            },
+            draft = activeDraft,
+            onDraftChange = viewModel::updateEditorDraft,
+            onDismiss = viewModel::dismissEditor,
+            onSave = viewModel::saveEditorDraft,
         )
     }
 
@@ -360,9 +352,10 @@ private fun EmptyDevicesState(
                 style = MaterialTheme.typography.headlineSmall,
             )
             Text(
-                text = "Add a device with a Wake-on-LAN MAC address to wake it from here, via a 1×1 home screen button, or through Gemini AppFunctions.",
+                text = "Add a device with Wake-on-LAN support.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(4.dp))
             Button(onClick = onAddClick) {
@@ -487,32 +480,14 @@ private fun DeviceCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DeviceEditorSheet(
-    initialDevice: Device?,
+    draft: DeviceEditorDraft,
+    onDraftChange: ((DeviceEditorDraft) -> DeviceEditorDraft) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (
-        name: String,
-        macAddress: String,
-        broadcastAddress: String,
-        port: Int,
-        requestLabel: String,
-    ) -> Unit,
+    onSave: () -> Unit,
 ) {
-    val existingWol = initialDevice?.primaryWakeOnLan
-    var name by remember(initialDevice) { mutableStateOf(initialDevice?.name.orEmpty()) }
-    var macAddress by remember(initialDevice) { mutableStateOf(existingWol?.macAddress.orEmpty()) }
-    var broadcastAddress by remember(initialDevice) {
-        mutableStateOf(existingWol?.broadcastAddress ?: WakeOnLanRequest.DEFAULT_BROADCAST_ADDRESS)
-    }
-    var portText by remember(initialDevice) {
-        mutableStateOf((existingWol?.port ?: WakeOnLanRequest.DEFAULT_PORT).toString())
-    }
-    var requestLabel by remember(initialDevice) {
-        mutableStateOf(existingWol?.label ?: "Wake on LAN")
-    }
-
-    val parsedMac = remember(macAddress) { MacAddress.parseOrNull(macAddress) }
-    val parsedPort = remember(portText) { portText.toIntOrNull()?.takeIf { it in 1..65535 } }
-    val canSave = name.isNotBlank() && parsedMac != null && parsedPort != null
+    val parsedMac = remember(draft.macAddress) { MacAddress.parseOrNull(draft.macAddress) }
+    val parsedPort = remember(draft.portText) { draft.portText.toIntOrNull()?.takeIf { it in 1..65535 } }
+    val canSave = draft.name.isNotBlank() && parsedMac != null && parsedPort != null
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -525,19 +500,20 @@ private fun DeviceEditorSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = if (initialDevice == null) "Add Wake-on-LAN Device" else "Edit Device",
+                text = if (!draft.isEditing) "Add Wake-on-LAN Device" else "Edit Device",
                 style = MaterialTheme.typography.titleLarge,
             )
 
             OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
+                value = draft.name,
+                onValueChange = { value -> onDraftChange { it.copy(name = value) } },
                 label = { Text("Device name") },
                 placeholder = { Text("Home PC, NAS, Media Server") },
                 singleLine = true,
@@ -546,14 +522,14 @@ private fun DeviceEditorSheet(
             )
 
             OutlinedTextField(
-                value = macAddress,
-                onValueChange = { macAddress = it },
+                value = draft.macAddress,
+                onValueChange = { value -> onDraftChange { it.copy(macAddress = value) } },
                 label = { Text("MAC address") },
                 placeholder = { Text("AA:BB:CC:DD:EE:FF") },
                 singleLine = true,
-                isError = macAddress.isNotBlank() && parsedMac == null,
+                isError = draft.macAddress.isNotBlank() && parsedMac == null,
                 supportingText = {
-                    if (macAddress.isNotBlank() && parsedMac == null) {
+                    if (draft.macAddress.isNotBlank() && parsedMac == null) {
                         Text("Enter 12 hex digits (e.g. AA:BB:CC:DD:EE:FF)")
                     } else if (parsedMac != null) {
                         Text("Normalized: ${parsedMac.normalized}")
@@ -564,8 +540,8 @@ private fun DeviceEditorSheet(
             )
 
             OutlinedTextField(
-                value = broadcastAddress,
-                onValueChange = { broadcastAddress = it },
+                value = draft.broadcastAddress,
+                onValueChange = { value -> onDraftChange { it.copy(broadcastAddress = value) } },
                 label = { Text("Broadcast address or host") },
                 placeholder = { Text(WakeOnLanRequest.DEFAULT_BROADCAST_ADDRESS) },
                 singleLine = true,
@@ -578,29 +554,32 @@ private fun DeviceEditorSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 OutlinedTextField(
-                    value = portText,
-                    onValueChange = { portText = it.filter(Char::isDigit).take(5) },
+                    value = draft.portText,
+                    onValueChange = { value ->
+                        val digits = value.filter(Char::isDigit).take(5)
+                        onDraftChange { it.copy(portText = digits) }
+                    },
                     label = { Text("UDP port") },
                     singleLine = true,
-                    isError = portText.isNotBlank() && parsedPort == null,
+                    isError = draft.portText.isNotBlank() && parsedPort == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f),
                 )
                 FilterChip(
-                    selected = portText == "9",
-                    onClick = { portText = "9" },
+                    selected = draft.portText == "9",
+                    onClick = { onDraftChange { it.copy(portText = "9") } },
                     label = { Text("9") },
                 )
                 FilterChip(
-                    selected = portText == "7",
-                    onClick = { portText = "7" },
+                    selected = draft.portText == "7",
+                    onClick = { onDraftChange { it.copy(portText = "7") } },
                     label = { Text("7") },
                 )
             }
 
             OutlinedTextField(
-                value = requestLabel,
-                onValueChange = { requestLabel = it },
+                value = draft.requestLabel,
+                onValueChange = { value -> onDraftChange { it.copy(requestLabel = value) } },
                 label = { Text("Action label") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -615,18 +594,10 @@ private fun DeviceEditorSheet(
                 }
                 Spacer(Modifier.width(8.dp))
                 Button(
-                    onClick = {
-                        onSave(
-                            name,
-                            macAddress,
-                            broadcastAddress,
-                            parsedPort ?: WakeOnLanRequest.DEFAULT_PORT,
-                            requestLabel,
-                        )
-                    },
+                    onClick = onSave,
                     enabled = canSave,
                 ) {
-                    Text(if (initialDevice == null) "Save" else "Update")
+                    Text(if (!draft.isEditing) "Save" else "Update")
                 }
             }
         }
