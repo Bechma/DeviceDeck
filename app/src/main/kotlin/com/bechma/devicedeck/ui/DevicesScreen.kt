@@ -15,16 +15,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -41,14 +36,12 @@ import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
@@ -70,8 +63,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -80,7 +71,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.collectLatest
 import com.bechma.devicedeck.LocalNetworkPermission
 import com.bechma.devicedeck.domain.Device
-import com.bechma.devicedeck.domain.MacAddress
 import com.bechma.devicedeck.domain.WakeOnLanRequest
 import com.bechma.devicedeck.widget.WidgetPinHelper
 
@@ -145,6 +135,18 @@ fun DevicesScreen(
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
         }
+    }
+
+    val activeDraft = editorDraft
+    if (activeDraft != null) {
+        DeviceEditorScreen(
+            draft = activeDraft,
+            snackbarHostState = snackbarHostState,
+            onDraftChange = viewModel::updateEditorDraft,
+            onCancel = viewModel::dismissEditor,
+            onSave = viewModel::saveEditorDraft,
+        )
+        return
     }
 
     Scaffold(
@@ -248,16 +250,6 @@ fun DevicesScreen(
                 }
             }
         }
-    }
-
-    val activeDraft = editorDraft
-    if (activeDraft != null) {
-        DeviceEditorSheet(
-            draft = activeDraft,
-            onDraftChange = viewModel::updateEditorDraft,
-            onDismiss = viewModel::dismissEditor,
-            onSave = viewModel::saveEditorDraft,
-        )
     }
 
     if (showAgentInfoSheet) {
@@ -471,133 +463,6 @@ private fun DeviceCard(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DeviceEditorSheet(
-    draft: DeviceEditorDraft,
-    onDraftChange: ((DeviceEditorDraft) -> DeviceEditorDraft) -> Unit,
-    onDismiss: () -> Unit,
-    onSave: () -> Unit,
-) {
-    val parsedMac = remember(draft.macAddress) { MacAddress.parseOrNull(draft.macAddress) }
-    val parsedPort = remember(draft.portText) { draft.portText.toIntOrNull()?.takeIf { it in 1..65535 } }
-    val canSave = draft.name.isNotBlank() && parsedMac != null && parsedPort != null
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberBottomSheetState(
-            initialValue = SheetValue.Hidden,
-            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-        ),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = if (!draft.isEditing) "Add Wake-on-LAN Device" else "Edit Device",
-                style = MaterialTheme.typography.titleLarge,
-            )
-
-            OutlinedTextField(
-                value = draft.name,
-                onValueChange = { value -> onDraftChange { it.copy(name = value) } },
-                label = { Text("Device name") },
-                placeholder = { Text("Home PC, NAS, Media Server") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            OutlinedTextField(
-                value = draft.macAddress,
-                onValueChange = { value -> onDraftChange { it.copy(macAddress = value) } },
-                label = { Text("MAC address") },
-                placeholder = { Text("AA:BB:CC:DD:EE:FF") },
-                singleLine = true,
-                isError = draft.macAddress.isNotBlank() && parsedMac == null,
-                supportingText = {
-                    if (draft.macAddress.isNotBlank() && parsedMac == null) {
-                        Text("Enter 12 hex digits (e.g. AA:BB:CC:DD:EE:FF)")
-                    } else if (parsedMac != null) {
-                        Text("Normalized: ${parsedMac.normalized}")
-                    }
-                },
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            OutlinedTextField(
-                value = draft.broadcastAddress,
-                onValueChange = { value -> onDraftChange { it.copy(broadcastAddress = value) } },
-                label = { Text("Broadcast address or host") },
-                placeholder = { Text(WakeOnLanRequest.DEFAULT_BROADCAST_ADDRESS) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = draft.portText,
-                    onValueChange = { value ->
-                        val digits = value.filter(Char::isDigit).take(5)
-                        onDraftChange { it.copy(portText = digits) }
-                    },
-                    label = { Text("UDP port") },
-                    singleLine = true,
-                    isError = draft.portText.isNotBlank() && parsedPort == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                )
-                FilterChip(
-                    selected = draft.portText == "9",
-                    onClick = { onDraftChange { it.copy(portText = "9") } },
-                    label = { Text("9") },
-                )
-                FilterChip(
-                    selected = draft.portText == "7",
-                    onClick = { onDraftChange { it.copy(portText = "7") } },
-                    label = { Text("7") },
-                )
-            }
-
-            OutlinedTextField(
-                value = draft.requestLabel,
-                onValueChange = { value -> onDraftChange { it.copy(requestLabel = value) } },
-                label = { Text("Action label") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = onDismiss) {
-                    Text("Cancel")
-                }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = onSave,
-                    enabled = canSave,
-                ) {
-                    Text(if (!draft.isEditing) "Save" else "Update")
                 }
             }
         }

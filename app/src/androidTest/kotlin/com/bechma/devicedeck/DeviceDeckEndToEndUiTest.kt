@@ -15,6 +15,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -103,7 +105,7 @@ class DeviceDeckEndToEndUiTest {
         composeRule.onNodeWithText("Normalized: AA:BB:CC:DD:EE:FF").assertIsDisplayed()
 
         composeRule.onNode(hasText("7") and !hasSetTextAction()).performScrollTo().performClick()
-        composeRule.onNodeWithText("Save").performScrollTo().assertIsEnabled().performClick()
+        composeRule.onNodeWithText("Save").assertIsEnabled().performClick()
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodes(hasText("Lab Server")).fetchSemanticsNodes().isNotEmpty()
@@ -140,7 +142,7 @@ class DeviceDeckEndToEndUiTest {
             labelField.performTextClearance()
             labelField.performTextInput("Power On")
 
-            composeRule.onNodeWithText("Save").performScrollTo().performClick()
+            composeRule.onNodeWithText("Save").performClick()
 
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodes(hasText("Emulator PC")).fetchSemanticsNodes().isNotEmpty()
@@ -180,7 +182,7 @@ class DeviceDeckEndToEndUiTest {
             editNameField.performTextClearance()
             editNameField.performTextInput("Media Box")
 
-            composeRule.onNodeWithText("Update").performScrollTo().performClick()
+            composeRule.onNodeWithText("Update").performClick()
 
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodes(hasText("Media Box")).fetchSemanticsNodes().isNotEmpty()
@@ -258,7 +260,7 @@ class DeviceDeckEndToEndUiTest {
             composeRule.onNode(hasText("Wake Rig") and hasSetTextAction()).performScrollTo().assertIsDisplayed()
 
             // Save after rotation + recreation and verify persisted device card.
-            composeRule.onNodeWithText("Save").performScrollTo().assertIsEnabled().performClick()
+            composeRule.onNodeWithText("Save").assertIsEnabled().performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodes(hasText("Gaming Rig")).fetchSemanticsNodes().isNotEmpty()
             }
@@ -331,7 +333,7 @@ class DeviceDeckEndToEndUiTest {
         macField.performTextClearance()
         macField.performTextInput("11:22:33:44:55:66")
 
-        composeRule.onNodeWithText("Save").performScrollTo().assertIsEnabled().performClick()
+        composeRule.onNodeWithText("Save").assertIsEnabled().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodes(hasText("Router Copy Test")).fetchSemanticsNodes().isNotEmpty()
         }
@@ -423,7 +425,7 @@ class DeviceDeckEndToEndUiTest {
             restoredMacField.performTextClearance()
             restoredMacField.performTextInput("aa:bb:cc:dd:ee:77")
 
-            composeRule.onNodeWithText("Update").performScrollTo().assertIsEnabled().performClick()
+            composeRule.onNodeWithText("Update").assertIsEnabled().performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodes(hasText("Updated NAS")).fetchSemanticsNodes().isNotEmpty()
             }
@@ -436,5 +438,72 @@ class DeviceDeckEndToEndUiTest {
             uiDevice.unfreezeRotation()
             uiDevice.waitForIdle()
         }
+    }
+
+    @Test
+    fun deviceEditorCannotBeDraggedToDismissAndCancelDiscardsChanges() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+        // Open Add Device full-screen editor and confirm vertical swipe down does not dismiss it.
+        composeRule.onNodeWithText("Add device", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithText("Add Wake-on-LAN Device").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").assertIsDisplayed()
+
+        composeRule.onNode(hasText("Device name") and hasSetTextAction())
+            .performTextInput("Unsaved PC")
+        composeRule.onNode(hasText("MAC address") and hasSetTextAction())
+            .performTextInput("11:22:33:44:55:66")
+
+        composeRule.onNodeWithText("Add Wake-on-LAN Device").performTouchInput { swipeDown() }
+        composeRule.onNodeWithText("Add Wake-on-LAN Device").assertIsDisplayed()
+        composeRule.onNode(hasText("Unsaved PC") and hasSetTextAction()).assertIsDisplayed()
+
+        // Tapping Cancel discards the draft and returns to the device list.
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onNodeWithText("No devices yet").assertIsDisplayed()
+        assertTrue(runBlocking { context.appContainer.deviceRepository.getDevices().isEmpty() })
+
+        // Verify the same non-draggable + cancel behavior when editing an existing device.
+        runBlocking {
+            context.appContainer.deviceRepository.addWakeOnLanDevice(
+                name = "Saved Server",
+                macAddress = "AA:BB:CC:DD:EE:01",
+                broadcastAddress = "192.0.2.255",
+                port = 9,
+            )
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasText("Saved Server")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithContentDescription("Edit Saved Server").performClick()
+        composeRule.onNodeWithText("Edit Device").assertIsDisplayed()
+
+        val nameField = composeRule.onNode(hasText("Device name") and hasSetTextAction())
+        nameField.performTextClearance()
+        nameField.performTextInput("Discarded Name")
+
+        composeRule.onNodeWithText("Edit Device").performTouchInput { swipeDown() }
+        composeRule.onNodeWithText("Edit Device").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onNodeWithText("Saved Server").assertIsDisplayed()
+        assertEquals(
+            "Saved Server",
+            runBlocking { context.appContainer.deviceRepository.getDevices().single().name },
+        )
+
+        // Closing via the top bar close icon also discards unsaved edits.
+        composeRule.onNodeWithContentDescription("Edit Saved Server").performClick()
+        composeRule.onNodeWithText("Edit Device").assertIsDisplayed()
+        val secondNameField = composeRule.onNode(hasText("Device name") and hasSetTextAction())
+        secondNameField.performTextClearance()
+        secondNameField.performTextInput("Another Discarded Name")
+        composeRule.onNodeWithContentDescription("Close editor").performClick()
+        composeRule.onNodeWithText("Saved Server").assertIsDisplayed()
+        assertEquals(
+            "Saved Server",
+            runBlocking { context.appContainer.deviceRepository.getDevices().single().name },
+        )
     }
 }
