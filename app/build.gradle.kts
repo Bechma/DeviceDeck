@@ -13,7 +13,7 @@ val ciVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull()
 val ciVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
 
 android {
-    namespace = "com.devicedeck.app"
+    namespace = "com.bechma.devicedeck"
 
     compileSdk {
         version = release(37) {
@@ -22,7 +22,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.devicedeck.app"
+        applicationId = "com.bechma.devicedeck"
         minSdk = 36
         targetSdk = 37
         versionCode = ciVersionCode ?: 1
@@ -137,7 +137,7 @@ val grantDebugLocalNetworkPermission = tasks.register("grantDebugLocalNetworkPer
         for (serial in serials) {
             val proc = ProcessBuilder(
                 adb, "-s", serial, "shell", "pm", "grant",
-                "com.devicedeck.app",
+                "com.bechma.devicedeck",
                 "android.permission.ACCESS_LOCAL_NETWORK",
             ).redirectErrorStream(true).start()
             proc.inputStream.bufferedReader().readText()
